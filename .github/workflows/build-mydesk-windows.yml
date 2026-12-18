@@ -1,0 +1,185 @@
+name: Build MyDesk Windows release (installer + portable)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: mydesk-release-windows
+  cancel-in-progress: true
+
+env:
+  MYDESK_VERSION: 1.7.9-mydesk
+
+jobs:
+  build-installer:
+    name: Build MyDesk installer (x64)
+    runs-on: windows-2022
+    timeout-minutes: 180
+    env:
+      XMAKE_GLOBALDIR: D:\xmake_global
+      MYDESK_VERSION: 1.7.9-mydesk
+    steps:
+      - name: Cache xmake dependencies
+        uses: actions/cache@v5
+        with:
+          path: D:\xmake_global\.xmake\packages
+          key: mydesk-release-xmake-v1
+          restore-keys: |
+            mydesk-release-xmake-v1
+      - name: Cache xmake compile cache
+        uses: actions/cache@v5
+        with:
+          path: |
+            D:\xmake_global\cache
+            D:\xmake_global\.xmake\cache
+            C:\Users\runneradmin\.xmake\cache
+          key: mydesk-release-installer-ccache-v1-${{ github.sha }}
+          restore-keys: |
+            mydesk-release-installer-ccache-v1-
+      - name: Checkout MyDesk source and submodules
+        uses: actions/checkout@v5
+        with:
+          repository: excweix/mydesk
+          ref: mydesk
+          path: src
+          submodules: recursive
+          fetch-depth: 1
+      - name: Apply MyDesk OpenH264 decoder patch
+        shell: pwsh
+        working-directory: src
+        run: python "${{ github.workspace }}\scripts\apply_mydesk_patches.py"
+      - name: Ensure minimum Xmake version
+        uses: ./src/.github/actions/ensure-xmake
+        with:
+          minimum-version: 3.1.1
+      - name: Ensure NSIS
+        shell: pwsh
+        run: |
+          if (-not (Get-Command makensis -ErrorAction SilentlyContinue)) {
+            choco install nsis -y --no-progress
+          }
+          makensis /VERSION
+      - name: Configure and build Windows installer
+        shell: pwsh
+        run: |
+          Set-Location src
+          $env:CROSSDESK_UPDATE_PUBLIC_KEY = ""
+          xmake f -v -p windows -a x64 -m release `
+            --CROSSDESK_VERSION=$env:MYDESK_VERSION `
+            --CROSSDESK_PORTABLE=false `
+            --USE_CUDA=false `
+            --ccache=y -y
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          xmake b -vy crossdesk
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $releaseDir = "build\windows\x64\release"
+          Copy-Item -LiteralPath (Join-Path $releaseDir "crossdesk.exe") `
+            -Destination (Join-Path $releaseDir "MyDesk.exe") -Force
+          ./apps/desktop/scripts/windows/pkg.ps1 -Version $env:MYDESK_VERSION -Arch x64
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Upload MyDesk installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: mydesk-win-x64-installer
+          path: src/apps/desktop/scripts/windows/mydesk-win-x64-${{ env.MYDESK_VERSION }}.exe
+          if-no-files-found: error
+          retention-days: 30
+
+  build-portable:
+    name: Build MyDesk portable package (x64)
+    runs-on: windows-2022
+    timeout-minutes: 180
+    env:
+      XMAKE_GLOBALDIR: D:\xmake_global
+      MYDESK_VERSION: 1.7.9-mydesk
+    steps:
+      - name: Cache xmake dependencies
+        uses: actions/cache@v5
+        with:
+          path: D:\xmake_global\.xmake\packages
+          key: mydesk-release-xmake-v1
+          restore-keys: |
+            mydesk-release-xmake-v1
+      - name: Cache xmake compile cache
+        uses: actions/cache@v5
+        with:
+          path: |
+            D:\xmake_global\cache
+            D:\xmake_global\.xmake\cache
+            C:\Users\runneradmin\.xmake\cache
+          key: mydesk-release-portable-ccache-v1-${{ github.sha }}
+          restore-keys: |
+            mydesk-release-portable-ccache-v1-
+      - name: Checkout MyDesk source and submodules
+        uses: actions/checkout@v5
+        with:
+          repository: excweix/mydesk
+          ref: mydesk
+          path: src
+          submodules: recursive
+          fetch-depth: 1
+      - name: Apply MyDesk OpenH264 decoder patch
+        shell: pwsh
+        working-directory: src
+        run: python "${{ github.workspace }}\scripts\apply_mydesk_patches.py"
+      - name: Ensure minimum Xmake version
+        uses: ./src/.github/actions/ensure-xmake
+        with:
+          minimum-version: 3.1.1
+      - name: Configure and build portable client
+        shell: pwsh
+        run: |
+          Set-Location src
+          $env:CROSSDESK_UPDATE_PUBLIC_KEY = ""
+          xmake f -v -p windows -a x64 -m release `
+            --CROSSDESK_VERSION=$env:MYDESK_VERSION `
+            --CROSSDESK_PORTABLE=true `
+            --USE_CUDA=false `
+            --ccache=y -y
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          xmake b -vy crossdesk
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $releaseDir = "build\windows\x64\release"
+          Copy-Item -LiteralPath (Join-Path $releaseDir "crossdesk.exe") `
+            -Destination (Join-Path $releaseDir "MyDesk.exe") -Force
+          ./apps/desktop/scripts/windows/pkg.ps1 -Version $env:MYDESK_VERSION -Arch x64 -Portable
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Upload MyDesk portable package
+        uses: actions/upload-artifact@v4
+        with:
+          name: mydesk-win-x64-portable
+          path: src/apps/desktop/scripts/windows/mydesk-win-x64-portable-${{ env.MYDESK_VERSION }}.zip
+          if-no-files-found: error
+          retention-days: 30
+
+  publish:
+    name: Publish MyDesk release
+    needs: [build-installer, build-portable]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: mydesk-win-x64-*
+          path: dist
+          merge-multiple: true
+      - name: List release files
+        run: ls -lh dist
+      - name: Publish GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.7.9-mydesk
+          name: MyDesk 1.7.9 (Windows x64)
+          body: |
+            MyDesk Windows x64 发布包
+            - 基于 CrossDesk 源码，应用名称、安装程序、服务、快捷方式与数据目录已改为 MyDesk。
+            - H.264 视频解码改为 Cisco OpenH264 软件解码（与 KuKu Remote Lite 的 OpenH264 解码一致），并强制 H.264 协商。
+            - 安装版：mydesk-win-x64-1.7.9-mydesk.exe
+            - 便携版：mydesk-win-x64-portable-1.7.9-mydesk.zip
+          files: |
+            dist/mydesk-win-x64-1.7.9-mydesk.exe
+            dist/mydesk-win-x64-portable-1.7.9-mydesk.zip
+          fail_on_unmatched_files: true
