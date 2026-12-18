@@ -39,6 +39,11 @@ jobs:
           key: mydesk-release-installer-ccache-v1-${{ github.sha }}
           restore-keys: |
             mydesk-release-installer-ccache-v1-
+      - name: Checkout release repository (patch script)
+        uses: actions/checkout@v5
+        with:
+          path: release
+          fetch-depth: 1
       - name: Checkout MyDesk source and submodules
         uses: actions/checkout@v5
         with:
@@ -50,7 +55,7 @@ jobs:
       - name: Apply MyDesk OpenH264 decoder patch
         shell: pwsh
         working-directory: src
-        run: python "${{ github.workspace }}\scripts\apply_mydesk_patches.py"
+        run: python "${{ github.workspace }}\release\scripts\apply_mydesk_patches.py"
       - name: Ensure minimum Xmake version
         uses: ./src/.github/actions/ensure-xmake
         with:
@@ -113,6 +118,11 @@ jobs:
           key: mydesk-release-portable-ccache-v1-${{ github.sha }}
           restore-keys: |
             mydesk-release-portable-ccache-v1-
+      - name: Checkout release repository (patch script)
+        uses: actions/checkout@v5
+        with:
+          path: release
+          fetch-depth: 1
       - name: Checkout MyDesk source and submodules
         uses: actions/checkout@v5
         with:
@@ -124,7 +134,7 @@ jobs:
       - name: Apply MyDesk OpenH264 decoder patch
         shell: pwsh
         working-directory: src
-        run: python "${{ github.workspace }}\scripts\apply_mydesk_patches.py"
+        run: python "${{ github.workspace }}\release\scripts\apply_mydesk_patches.py"
       - name: Ensure minimum Xmake version
         uses: ./src/.github/actions/ensure-xmake
         with:
